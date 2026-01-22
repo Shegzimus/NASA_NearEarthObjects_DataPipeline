@@ -1,7 +1,6 @@
 import pytest
-from unittest.mock import patch, MagicMock
-import requests
-from datetime import datetime, timedelta
+from unittest.mock import patch
+from datetime import datetime
 import sys
 import os
 import pandas as pd
@@ -12,8 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from pipelines.extract import (generate_time_range, 
                                 test_api_call, 
-                                extract_dataframe_from_response,  extract_batch_close_approach,
-                                request_api_neo_feed,
+                                extract_batch_close_approach,
                                 extract_dataframe_from_response,
                                 save_df_to_parquet,
                                 generate_hist_ranges)

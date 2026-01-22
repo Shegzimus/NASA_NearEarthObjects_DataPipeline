@@ -1,11 +1,7 @@
 import sys
 import os
-from google.cloud import storage, bigquery
-from airflow.providers.google.cloud.operators.bigquery import BigQueryCreateEmptyTableOperator
-import pyarrow.parquet as pq
+from google.cloud import storage
 # import gcsfs
-import tqdm
-import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

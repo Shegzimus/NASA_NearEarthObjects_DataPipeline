@@ -109,8 +109,7 @@ def extract_dag():
 
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from pipelines.extract import (extract_hist_close_approach, 
-                                   extract_hist_neo_data_raw, 
-                                   extract_and_save_ast_data)
+                                   extract_hist_neo_data_raw)
     
     extract_close_approach_task = PythonOperator(
         task_id="extract_close_approach",
@@ -154,8 +153,7 @@ def transform_dag():
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
     from pipelines.transform import  (transform_hist_neo_feed_in_folder,
-                                 transform_hist_approach_in_folder,
-                                 transform_hist_asteroid_raw)
+                                 transform_hist_approach_in_folder)
     
     transform_hist_close_approach_task = PythonOperator(
         task_id="transform_close_approach",

@@ -1,5 +1,4 @@
 import configparser
-import os
 
 # Create a configparser object
 secrets = configparser.ConfigParser()

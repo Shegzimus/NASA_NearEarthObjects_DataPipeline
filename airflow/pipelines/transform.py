@@ -1,13 +1,7 @@
 import os
 import sys
-import requests
-from datetime import datetime, timedelta
+from datetime import datetime
 import pandas as pd
-import json
-import pandas as pd
-from tqdm import tqdm
-from typing import List, Tuple
-import pyarrow as pq
 
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
