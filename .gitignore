@@ -12,7 +12,7 @@ airflow/data/input
 airflow/data/output
 airflow/tests/__pycache__/
 airflow/pipelines/uploadlab.py
-
+airflow/airflow.env
 
 # Logs
 firebase-debug.log
