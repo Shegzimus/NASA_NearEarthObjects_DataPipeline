@@ -29,7 +29,6 @@ firebase-debug.log
 # Viz data: keep the demo snapshot only
 viz/data/*
 !viz/data/approaches.js
-!viz/data/approaches.json
 
 # Terraform
 terraform/.terraform/
