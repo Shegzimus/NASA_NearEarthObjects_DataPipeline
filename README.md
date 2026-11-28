@@ -55,8 +55,8 @@ NeoWs gives a miss distance and a time, not a location. For each approach:
    latitude/longitude on Earth that the asteroid was directly above.
 
 Planetary perturbations are ignored, so every point is **checked against NASA's own miss distance**
-and labelled `good` (< 5 % off), `rough` (< 25 %) or `poor`. On the 2024-2026 data, about 92 % of
-points are `good`; spot checks against JPL Horizons agree to about 0.1 degrees. The globe lets you
+and labelled `good` (< 5 % off), `rough` (< 25 %) or `poor`. On the 2024-2026 data (5,236 approaches), 95.6 % of
+points are `good` (median error 0.2 %); spot checks against JPL Horizons agree to about 0.1 degrees. The globe lets you
 filter by this accuracy.
 
 ## Data model
@@ -71,7 +71,7 @@ filter by this accuracy.
 | marts | `fct_approach_geo` | overhead lat/lon, computed distance and accuracy label |
 
 NeoWs asteroid ids are not JPL SPK-IDs, so orbits are joined on the provisional designation
-(`2015 XB128`), which matches about 99.7 % of asteroids.
+(`2015 XB128`), which matches about 99 % of asteroids.
 
 ## Going to GCP
 

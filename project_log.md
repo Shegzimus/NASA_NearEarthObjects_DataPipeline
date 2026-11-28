@@ -156,9 +156,12 @@
 - Storage is local by default (Postgres + file lake); GCS/BigQuery sits behind `BACKEND=gcp`.
 - dbt owns the marts (portable between Postgres and BigQuery); the old hard-coded SQL files are gone.
 - NeoWs asteroid ids are not JPL SPK-IDs (checked: not a constant offset). Joined orbit data on the
-  provisional designation instead: 99.7 % match.
+  provisional designation instead: 98.9 % match on the full 2024-2026 backfill.
 - Overhead lat/lon from two-body orbit maths, checked against NASA's miss distance (median error
-  about 0.7 %) and spot-checked against JPL Horizons (about 0.1 degrees).
+  0.2 %, 95.6 % of 5,236 points within 5 %) and spot-checked against JPL Horizons (about 0.1 degrees).
 - Security: nothing secret was ever committed, but the raw parquet embedded the API key in
   `links.self`; raw responses are now scrubbed. The 2024 service-account key still exists locally and
   should be revoked in GCP.
+- Observation: the live NeoWs feed now returns far fewer objects for historical weeks than my
+  January 2025 pull did (week of 2024-01-01: 43 now, 110 then; every one of the 43 is in the old
+  set). The new parser matches the API's own `element_count`, so nothing is lost on our side.
