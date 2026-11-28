@@ -1,154 +1,138 @@
-[![waketime](https://wakatime.com/badge/user/7bb4aa36-0e0a-4c8e-9ce5-180c23c37a37/project/e03fc783-8f8c-447e-a184-30ee77f0aeed.svg)](https://wakatime.com/badge/user/7bb4aa36-0e0a-4c8e-9ce5-180c23c37a37/project/e03fc783-8f8c-447e-a184-30ee77f0aeed)
+# NASA NeoWs pipeline: asteroids over Earth
 
-# Table of Contents
+An Airflow pipeline that downloads NASA's near-Earth-object close-approach data week by week,
+models it with dbt, reconstructs **each asteroid's flyby trajectory past Earth** from its orbit,
+and renders the result on a 3D globe.
 
-- [Table of Contents](#table-of-contents)
-  - [Overview](#overview)
-    - [Key Features](#key-features)
-    - [Architecture Overview](#architecture-overview)
-  - [Architecture](#architecture)
-  - [New Personal Insights](#new-personal-insights)
-  - [Prerequisites](#prerequisites)
-  - [System Configuration](#system-configuration)
+The asteroids orbit the Sun, not Earth: none of them hit us. Each one sweeps past on a nearly
+straight line and keeps going. The globe draws those paths over the 3 days before and after closest
+approach, with a dot riding along each one as the time slider plays.
 
+![Globe of asteroid flyby paths around Earth](assets/globe_flybys.png)
 
----
-## Overview
+*15 April 2026, as (2013 GM3) makes the closest pass in the dataset, 0.68 lunar distances
+(about 260,000 km): the bright hooked curve just west of Africa. Around it are a month of other
+flybys. Lines brighten in the direction of travel; squares mark asteroids passing at that moment
+(red = potentially hazardous); the dashed ring is the Moon's distance. The panel on the left filters by
+time window, position accuracy, hazard and size.*
 
-The **DE_NASA_NeoW_Pipeline** project is an end-to-end data engineering pipeline designed to fetch, process, and analyze Near-Earth Object (NEO) data provided by NASA's APIs. The pipeline leverages cloud infrastructure, containerization, and orchestration tools to ensure scalability, reliability, and ease of deployment.
+It runs **fully locally** (Docker, Postgres, files on disk). Pointing it at Google Cloud
+(GCS + BigQuery) is a configuration change, see [Going to GCP](#going-to-gcp).
 
-### Key Features
-- **Data Collection**: Fetches NEO data from NASA's API with efficient pagination and stores it for further processing.
-- **Data Transformation**: Processes raw data using Python and prepares it for analytical use.
-- **Cloud Integration**: Uses Google Cloud Platform (GCP) services like BigQuery and Cloud Storage for data storage and querying.
-- **Orchestration**: Employs Apache Airflow for task scheduling and pipeline management.
-- **Containerization**: Encapsulates the entire solution in Docker containers for consistent execution across environments.
-- **Scalability**: Ensures the pipeline can handle growing data volumes with cloud-native tools and distributed architecture.
+```mermaid
+flowchart LR
+  A[NASA NeoWs /feed<br/>weekly windows] -->|neows_feed| B[(Lake<br/>raw JSON per week)]
+  B --> C[(Warehouse raw<br/>neo_observation, close_approach)]
+  J[JPL SBDB<br/>orbital elements] -->|neows_orbits| D[(raw.sbdb_orbit)]
+  C --> E{{neows_publish}}
+  D --> E
+  E -->|dbt| F[(marts: dim_asteroid,<br/>fct_close_approach, weekly summary)]
+  F -->|orbit maths| G[(fct_approach_geo)]
+  G -->|export + flyby paths| H[viz/data/approaches.js]
+  H --> I[viz/index.html<br/>3D globe]
+```
 
-### Architecture Overview
-1. **Data Ingestion**:
-   - Extracts data from NASA's NEO API.
-   - Processes and validates the data.
-2. **Data Storage**:
-   - Stores raw and processed data in Google Cloud Storage (GCS).
-   - Loads transformed data into BigQuery for analysis.
-3. **Data Analysis**:
-   - Facilitates querying and reporting using BigQuery and tools like Looker Studio.
-4. **Pipeline Management**:
-   - Automated workflows and monitoring via Apache Airflow.
-5. **Deployment**:
-   - Dockerized solution for deployment on local machines or cloud environments.
+## Quickstart
 
-This project demonstrates best practices in modern data engineering and serves as a template for building scalable ETL pipelines.
+Requires Docker with Compose.
 
---- 
+```bash
+cd airflow
+cp .env.example .env     # set NASA_API_KEY (free at https://api.nasa.gov), AIRFLOW_UID=$(id -u), and the secrets
+docker compose up -d --build
+```
 
+Open Airflow at <http://localhost:8081> (no login in local mode). The DAGs are unpaused, so:
 
+1. `neows_feed` backfills every week since 2024-01-01 (one API request per week; two weeks run in
+   parallel). `DEMO_KEY` allows only 30 requests per hour, so use a real key for the backfill.
+2. `neows_orbits` pulls the orbital elements of every known NEO in a single request.
+3. When both have run, `neows_publish` builds the dbt models, computes the overhead points and
+   writes `viz/data/approaches.js`.
 
+Then open [`viz/index.html`](viz/index.html) in a browser. A snapshot is committed so the page works
+before you run anything.
 
-## Architecture
+Without Docker, the same steps run from the command line (see `.env.example` for the variables):
+`python -m neows backfill --start 2024-01-01`, `orbits`, `geo`, `export`.
 
+## How the flyby paths are computed
 
+NeoWs gives a miss distance and a time, not a position. For each approach:
 
-## New Personal Insights
+1. take the asteroid's orbital elements from JPL SBDB and propagate them with a two-body
+   (Keplerian) solution to every 6 hours from 3 days before to 3 days after closest approach,
+2. subtract Earth's position (astropy's built-in ephemeris) to get where the asteroid is relative to
+   Earth: a direction (right ascension/declination) and a distance,
+3. draw the samples against the stars as they stood at the moment of closest approach. The nearest
+   point then floats directly above the place on Earth the asteroid was overhead at that instant
+   (`fct_approach_geo` stores that point). An Earth-fixed frame would wind every path into a spiral,
+   because the planet rotates underneath.
 
+Distance is drawn on a log scale so that flybys at 0.7 and at 70 lunar distances both fit, which
+makes the straight paths look gently curved. A dashed ring marks the Moon's distance for scale.
 
+Planetary perturbations are ignored, so every approach is **checked against NASA's own miss
+distance** and labelled `good` (< 5 % off), `rough` (< 25 %) or `poor`. On the 2024-2026 data
+(5,236 approaches), 95.6 % are `good` (median error 0.2 %); spot checks against JPL Horizons agree to
+about 0.1 degrees. The globe lets you filter by this accuracy.
 
+## Data model
 
+| Layer | Object | Notes |
+|---|---|---|
+| lake | `raw/feed/start_date=YYYY-MM-DD/feed.json` | scrubbed API response (the API key is stripped); rerunning a week overwrites it |
+| raw | `neo_observation`, `close_approach`, `sbdb_orbit` | loaded by Python, one weekly interval replaced atomically per run |
+| marts | `dim_asteroid` | latest attributes + orbital elements, one row per asteroid |
+| marts | `fct_close_approach` | one row per (asteroid, approach instant); partitioned/clustered on BigQuery |
+| marts | `mart_weekly_summary` | approaches, hazardous count, closest pass, largest object per week |
+| marts | `fct_approach_geo` | overhead point at closest approach, computed distance, accuracy label |
 
+NeoWs asteroid ids are not JPL SPK-IDs, so orbits are joined on the provisional designation
+(`2015 XB128`), which matches about 99 % of asteroids.
 
-## Prerequisites
-1. **Google Cloud Platform (GCP) Account**
-   - Visit the GCP Console and create a new project.
-   - Enable the required APIs for your project (e.g., BigQuery, Cloud Storage).
-   - Create a service account with appropriate roles (e.g., BigQuery Admin, Storage Admin).
-   - Download the service account key JSON file.
-    --- 
-2. **Python**
-   - Install Python 3.7 or higher. Verify installation by running:
-    ```bash
-    python3 --version
-    ```
-    --- 
-  - Ensure pip is installed and updated:
-    ```bash
-    python3 -m pip install --upgrade pip
-    ```
-    --- 
-3. **Docker**
-   - Download and install Docker from Docker's official website.
-  - After installation, verify Docker is installed correctly by running:
-    ```bash
-    docker --version
-    ```
-  - Verify that docker-compose is installed
-    ```
-    docker-compose --version
-    ```
-    --- 
-4. **Git**
-   - Install Git to clone the repository. Confirm installation
-    ```
-    git --version
-    ```
-    --- 
-5. **System Resources**
-    - RAM: At least 8GB.
-    - Disk Space: 10GB or more free space for Docker images and logs.
-    - CPU: Dual-core processor or higher.
-    --- 
-6. **Internet Access**
+## Going to GCP
 
-   - Stable internet connection to install dependencies and interact with GCP services.
---- 
+The code path is identical; only configuration changes.
 
-## System Configuration
-1. Clone the repository
-    ```bash
-    git clone https://github.com/Shegzimus/DE_NASA_NeoW_Pipeline
-    ```
-
-2. Create a virtual environment in your local machine
-    ```bash
-    python3 -m venv venv
-    ```
-
-
-3. Activate the virtual environment
-    ```bash
-    source venv/scripts/activate
-    ```
-
-4. Install dependencies
+1. Create a GCP project and a service account with Storage Admin and BigQuery Admin (or narrower).
+   Save its key as `airflow/credentials/gcp.json` (the folder is gitignored).
+2. Create the bucket and datasets:
    ```bash
-   pip install -r airflow/requirements.txt
+   cd terraform
+   export GOOGLE_APPLICATION_CREDENTIALS=$PWD/../airflow/credentials/gcp.json
+   terraform init && terraform apply -var project=YOUR_PROJECT
+   terraform output -raw env_snippet >> ../airflow/.env
    ```
+3. `docker compose up -d` again. The lake is now `gs://...`, loads go to BigQuery, and dbt runs with
+   `--target gcp`.
 
-5. Set up your Google Cloud Platform (GCP) account
-   - 
+The Postgres container still hosts Airflow's own metadata; only the data moves.
 
-6. Create directories to store your google credentials
-   ```bash
-   cd airflow && mkdir -p .google
+## Layout
 
-   ```
-   - Move the downloaded service account key JSON file into the .google directory.
-   - Rename the file to "credentials.json" for consistency.
+```
+airflow/
+  dags/        neows_feed, neows_orbits, neows_publish
+  neows/       the package the DAGs call: client, parse, lake, warehouse, sbdb, geo, pipeline
+  dbt/neows/   staging views, marts, tests; targets `local` (Postgres) and `gcp` (BigQuery)
+  tests/       pytest (no Docker or network needed)
+terraform/     optional GCP infrastructure
+viz/           the globe page and its exported data
+```
 
-7. Install Docker
-   
+## Development
 
-8. Build the Docker image
-   ```bash
-    docker build -t nasa_neow_pipeline .
+```bash
+uv run pytest          # unit tests; DAG parse tests run too if Airflow is installed
+uv run ruff check airflow
+```
 
-   ```
+## Security notes
 
-9. Start the Docker containers
-    ```bash
-    docker-compose up -d
-   ```
+- Secrets live in `airflow/.env` and `airflow/credentials/`, both gitignored. Stored raw responses
+  have the NeoWs `links` blocks removed, because NASA echoes your API key in them.
+- Local services bind to `127.0.0.1` only. Local mode disables the Airflow login screen; remove
+  `SIMPLE_AUTH_MANAGER_ALL_ADMINS` from `docker-compose.yml` before exposing it anywhere.
 
-10. Launch the Airflow web UI
-    ```bash
-    open http://localhost:8081
+Data: [NASA NeoWs](https://api.nasa.gov) and [JPL SBDB](https://ssd-api.jpl.nasa.gov/doc/sbdb_query.html).

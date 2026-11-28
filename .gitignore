@@ -1,39 +1,39 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
 venv/
+.pytest_cache/
+.ruff_cache/
 
-airflow/.google
-airflow/utils/__pycache__
-airflow/pipelines/__pycache__
-airflow/dags/__pycache__
-airflow/config/secrets.conf
-airflow/pipelines/lab.py
-airflow/pipelines/2nd_lab.py
-airflow/pipelines/uploadlab.py
-airflow/data/input
-airflow/data/output
-airflow/tests/__pycache__/
-airflow/pipelines/uploadlab.py
+# Secrets: never commit
+.env
+airflow/.env
 airflow/airflow.env
+airflow/credentials/*
+!airflow/credentials/.gitkeep
+airflow/.google/
+airflow/config/secrets.conf
+*.json.key
+terraform/*.json
+!terraform/*.tf.json
 
-# Logs
+# Runtime data and logs
+airflow/data/
+airflow/logs/
+airflow/dbt/neows/target/
+airflow/dbt/neows/logs/
+airflow/dbt/neows/dbt_packages/
 firebase-debug.log
-airflow/logs
+
+# Viz data: keep the demo snapshot only
+viz/data/*
+!viz/data/approaches.js
 
 # Terraform
-terraform/.terraform
-terraform/nasa-neows-c12d19292fad.json
+terraform/.terraform/
 terraform/.terraform.lock.hcl
-terraform/terraform.tfstate
-terraform/tests/__pycache__
-terraform/tests/test_terraform.py
-terraform/tests/fixtures.py
-terraform/terraform.tfstate.backup
+terraform/terraform.tfstate*
 
-directory_structure.txt
-
-# Junk files
-neo_browse_asteroid_data.csv
-airflow/pipelines/asynch_lab.py
-output.tf
-airflow/pipelines/schemalab.py
-neo_feed_schema.json
-airflow/bckup
+# Stale terraform tests (they apply real infrastructure and assert old names)
+terraform/tests/

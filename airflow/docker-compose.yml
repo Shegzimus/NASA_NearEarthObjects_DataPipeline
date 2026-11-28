@@ -1,95 +1,91 @@
-x-airflow-common:
-  &airflow-common
+# Local-first stack: Postgres (Airflow metadata + warehouse) and Airflow 3 with LocalExecutor.
+# Everything binds to 127.0.0.1 only.
+
+x-airflow-common: &airflow-common
   build:
     context: .
-    dockerfile: Dockerfile
-  env_file:
-    - airflow.env
+  env_file: .env
+  # Run as the host user so the bind-mounted data/, logs/ and ../viz folders stay writable.
+  user: "${AIRFLOW_UID:-50000}:0"
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://neows:${POSTGRES_PASSWORD}@postgres:5432/airflow
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    # Local dev: no login screen. Remove these two lines and see the Airflow docs to require one.
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    PYTHONPATH: /opt/airflow
+    WAREHOUSE_URL: postgresql+psycopg2://neows:${POSTGRES_PASSWORD}@postgres:5432/neows_dw
+    LAKE_URI: ${LAKE_URI:-file:///opt/airflow/data/lake}
+    EXPORT_PATH: /opt/airflow/viz/data/approaches.json
+    DBT_PG_HOST: postgres
+    DBT_PG_USER: neows
+    DBT_PG_PASSWORD: ${POSTGRES_PASSWORD}
+    DBT_PG_DBNAME: neows_dw
   volumes:
-    - ./.google/nasa-neows-c12d19292fad.json:/opt/airflow/.google/nasa-neows-c12d19292fad.json  
-    - ./bq_schema:/opt/airflow/bq_schema
-    - ./sql:/opt/airflow/sql
-    - ./config:/opt/airflow/config
     - ./dags:/opt/airflow/dags
+    - ./neows:/opt/airflow/neows
+    - ./dbt:/opt/airflow/dbt
     - ./data:/opt/airflow/data
+    - ../viz:/opt/airflow/viz
     - ./logs:/opt/airflow/logs
-    - ./pipelines:/opt/airflow/pipelines
-    - ./utils:/opt/airflow/utils
-    - ./config/secrets.conf:/opt/airflow/config/secrets.conf
+    - ./credentials:/opt/airflow/credentials:ro
   depends_on:
-    - postgres
-    - redis
-  networks:
-    - nasa
-
-networks:
-  nasa:
-    driver: bridge
-
+    postgres:
+      condition: service_healthy
+  networks: [nasa]
 
 services:
   postgres:
-    image: postgres:12
+    image: postgres:16
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_USER: neows
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: airflow
-      POSTGRES_PORT: 5432
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    networks:
-      - nasa
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks: [nasa]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  redis:
-    image: redis:7.0
-    ports:
-      - "6379:6379"
-    networks:
-      - nasa
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "pg_isready -U neows -d airflow"]
       interval: 10s
       timeout: 5s
       retries: 5
 
   airflow-init:
     <<: *airflow-common
-    command: >
-      bash -c "airflow db init && 
-              airflow db upgrade && 
-              airflow users create --username admin --firstname admin --lastname admin --role Admin --email airflow@airflow.com --password admin"
+    command: ["bash", "-c", "airflow db migrate"]
     restart: "no"
-    depends_on:
-      - postgres
-      - redis
 
-  airflow-webserver:
+  airflow-apiserver:
     <<: *airflow-common
-    command: webserver
+    command: api-server
     ports:
-      - "8081:8080"
-    networks:
-      - nasa
+      - "127.0.0.1:8081:8080"
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
 
   airflow-scheduler:
     <<: *airflow-common
     command: scheduler
-    networks:
-      - nasa
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
 
-  airflow-worker:
+  airflow-dag-processor:
     <<: *airflow-common
-    command: celery worker
-    networks:
-      - nasa
+    command: dag-processor
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+networks:
+  nasa:
+    driver: bridge
 
 volumes:
   postgres_data:
-

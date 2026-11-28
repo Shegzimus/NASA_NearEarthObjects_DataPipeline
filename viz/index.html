@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asteroids Over Earth</title>
+<style>
+  :root {
+    --bg: #05070d;
+    --panel: rgba(12, 16, 28, 0.82);
+    --line: rgba(255, 255, 255, 0.12);
+    --text: #e8ecf4;
+    --muted: #96a0b5;
+    --safe: #4cc9f0;
+    --hazard: #ff5d5d;
+    --accent: #f7b955;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  #globe { position: fixed; inset: 0; }
+  .panel { position: fixed; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  #info { top: 16px; left: 16px; width: 300px; max-height: calc(100% - 140px); overflow: auto; padding: 16px; }
+  h1 { font-size: 18px; margin: 0 0 4px; letter-spacing: .2px; }
+  .sub { color: var(--muted); margin: 0 0 12px; font-size: 13px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+  .stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .legend { display: flex; gap: 14px; color: var(--muted); font-size: 12px; margin: 4px 0 12px; flex-wrap: wrap; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+  fieldset { border: 0; padding: 0; margin: 0 0 10px; }
+  label { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; color: var(--muted); }
+  select, input[type=range] { accent-color: var(--accent); }
+  select { background: #0d1220; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+  details { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--line); padding-top: 10px; }
+  summary { cursor: pointer; color: var(--text); }
+  details p { margin: 8px 0 0; }
+  #closest { color: var(--text); font-size: 13px; margin: 0 0 8px; }
+  #controls { left: 50%; transform: translateX(-50%); bottom: 16px; width: min(760px, calc(100% - 32px));
+    padding: 10px 14px; display: flex; align-items: center; gap: 12px; }
+  #play { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); background: #151b2e;
+    color: var(--text); font-size: 16px; cursor: pointer; flex: none; }
+  #play:hover, #play:focus-visible { border-color: var(--accent); outline: none; }
+  #timeWrap { flex: 1; min-width: 0; }
+  #time { width: 100%; }
+  #date { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .row { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
+  #error { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+  #error div { max-width: 520px; }
+  code { background: #121a2e; padding: 1px 5px; border-radius: 4px; }
+  .tip { font: 13px/1.4 system-ui, sans-serif; color: #e8ecf4; background: rgba(8,11,20,.94);
+    border: 1px solid rgba(255,255,255,.18); border-radius: 8px; padding: 8px 10px; }
+  .tip b { font-size: 14px; }
+  .tip .m { color: #96a0b5; }
+  #toggle { display: none; float: right; background: #151b2e; color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 3px 9px; cursor: pointer; font: inherit; font-size: 12px; }
+  @media (max-width: 700px) {
+    #toggle { display: inline-block; }
+    #info:not(.open) .legend, #info:not(.open) fieldset, #info:not(.open) details { display: none; }
+    #info { width: calc(100% - 32px); max-height: 60%; top: 8px; left: 16px; padding: 12px; }
+    .stats { grid-template-columns: repeat(4, 1fr); } .stat b { font-size: 16px; }
+    #controls { bottom: 8px; }
+  }
+</style>
+</head>
+<body>
+<div id="globe" aria-label="3D globe of asteroid close approaches"></div>
+
+<section id="info" class="panel">
+  <button id="toggle" aria-expanded="false">Filters</button>
+  <h1>Asteroids over Earth</h1>
+  <p class="sub">Near-Earth asteroids flying past us: each line is a real trajectory through space over the 3 days before and after its closest approach.</p>
+  <p id="closest"></p>
+  <div class="stats">
+    <div class="stat"><b id="sCount">–</b><span>flybys shown</span></div>
+    <div class="stat"><b id="sHaz">–</b><span>potentially hazardous</span></div>
+    <div class="stat"><b id="sTotal">–</b><span>approaches in data</span></div>
+    <div class="stat"><b id="sNow">–</b><span>passing right now</span></div>
+  </div>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--safe)"></i>non-hazardous</span>
+    <span><i class="dot" style="background:var(--hazard)"></i>potentially hazardous</span>
+    <span><i class="dot" style="background:transparent;border:1px dashed #cfd6e6"></i>Moon's distance</span>
+  </div>
+  <fieldset>
+    <label>Show flybys from the last
+      <select id="trail">
+        <option value="3">3 days</option>
+        <option value="7" selected>1 week</option>
+        <option value="30">1 month</option>
+        <option value="90">3 months</option>
+        <option value="all">Everything</option>
+      </select></label>
+    <label>Position accuracy
+      <select id="quality">
+        <option value="good">Reliable only (&lt;5% off)</option>
+        <option value="rough" selected>Reliable + rough (&lt;25%)</option>
+        <option value="poor">All, even poor</option>
+      </select></label>
+    <label>Hazardous only <input type="checkbox" id="hazOnly"></label>
+    <label>Min. size <span id="sizeVal">any</span></label>
+    <input type="range" id="minSize" min="0" max="3" step="0.05" value="0" aria-label="Minimum diameter" style="width:100%">
+    <label>Speed <input type="range" id="speed" min="1" max="30" value="7" style="width:130px"></label>
+  </fieldset>
+  <details>
+    <summary>How to read this</summary>
+    <p><b>These asteroids orbit the Sun, not Earth.</b> None of them hit us; each one sweeps past on a nearly straight line and keeps going. The closest in this data came within about 0.7 lunar distances.</p>
+    <p><b>Lines</b>: each asteroid's path from 3 days before to 3 days after its closest approach. The line brightens in the direction of travel, and a dot rides along it while it is passing.</p>
+    <p><b>Distance</b> from Earth is on a log scale, so near and far flybys both fit; that also makes straight paths look gently curved. The dashed ring marks the Moon's distance (1 lunar distance, 384,400 km) for scale.</p>
+    <p><b>Frame</b>: each path is drawn against the stars as they stood at its closest approach, so its nearest point floats above the place on Earth the asteroid was directly over at that moment.</p>
+    <p><b>Caveat</b>: positions come from two-body orbit maths on JPL's orbital elements, checked against NASA's own miss distance; "accuracy" is how closely the two agree.</p>
+    <p>Data: NASA NeoWs + JPL SBDB. Drag to rotate, scroll to zoom, click a path for its JPL page.</p>
+  </details>
+</section>
+
+<section id="controls" class="panel">
+  <button id="play" aria-label="Play or pause">▶</button>
+  <div id="timeWrap">
+    <div class="row"><span id="date">–</span><span id="range"></span></div>
+    <input type="range" id="time" min="0" max="1" step="1" value="0" aria-label="Date">
+  </div>
+</section>
+
+<div id="error"><div>
+  <h1>No data yet</h1>
+  <p>Run the pipeline (or <code>python -m neows export</code>) to generate <code>viz/data/approaches.js</code>, then reload this page.</p>
+</div></div>
+
+<script src="data/approaches.js" onerror="window.NEOWS_MISSING = true"></script>
+<script src="https://cdn.jsdelivr.net/npm/globe.gl@2.46.2/dist/globe.gl.min.js"></script>
+<script>
+(() => {
+  const IMG = "https://cdn.jsdelivr.net/npm/three-globe@2.45.6/example/img/";
+  const DAY = 86400, HOUR = 3600;
+  const $ = (id) => document.getElementById(id);
+  const raw = window.NEOWS_DATA;
+  if (!raw || !raw.rows || !raw.rows.length) { $("error").style.display = "flex"; return; }
+
+  const F = Object.fromEntries(raw.fields.map((f, i) => [f, i]));
+  const QRANK = { good: 0, rough: 1, poor: 2 };
+  const OFFS = raw.path_offsets_hours || [];
+  const STEP = OFFS.length > 1 ? (OFFS[1] - OFFS[0]) * HOUR : 1;
+  const BEFORE = OFFS.length ? -OFFS[0] * HOUR : 0, AFTER = OFFS.length ? OFFS[OFFS.length - 1] * HOUR : 0;
+
+  const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+  // log distance: 0.1 lunar distances -> just above the surface, 600 LD -> ~1.1 globe radii out
+  const altitude = (ld) => 0.03 + 1.1 * clamp(Math.log10(Math.max(ld, 0.1) * 10) / Math.log10(6000), 0, 1);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmtDate = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
+  const fmtSize = (d) => d == null ? "unknown" : d >= 1000 ? (d / 1000).toFixed(2) + " km" : Math.round(d) + " m";
+
+  const flybys = raw.rows.map((r, i) => {
+    const flat = r[F.path] || [];
+    const pts = [];
+    for (let k = 0; k + 2 < flat.length; k += 3) pts.push([flat[k], flat[k + 1], altitude(flat[k + 2])]);
+    return {
+      id: i, ts: r[F.ts], lat: r[F.lat], lng: r[F.lon], name: r[F.name], d: r[F.diameter_m],
+      haz: !!r[F.hazardous], ld: r[F.miss_ld], v: r[F.velocity_kms], q: r[F.quality],
+      err: r[F.error_pct], url: r[F.jpl_url], pts,
+    };
+  }).filter((f) => f.pts.length > 1).sort((a, b) => a.ts - b.ts);
+  if (!flybys.length) { $("error").style.display = "flex"; return; }
+
+  const minTs = flybys[0].ts - BEFORE, maxTs = flybys[flybys.length - 1].ts + AFTER;
+  const state = { t: Math.min(maxTs, flybys[0].ts + 10 * DAY), playing: false, last: 0, key: "" };
+  $("time").min = minTs; $("time").max = maxTs; $("time").step = HOUR * 6;
+  $("range").textContent = fmtDate(minTs) + " → " + fmtDate(maxTs);
+  $("sTotal").textContent = flybys.length.toLocaleString();
+
+  // Dashed ring at 1 lunar distance, for scale (in the equatorial plane; not the Moon's actual orbit plane)
+  const moonRing = { ring: true, pts: Array.from({ length: 73 }, (_, i) => [0, -180 + i * 5, altitude(1)]) };
+
+  const tooltip = (f) => `<div class="tip"><b>${esc(f.name)}</b><br>
+      <span class="m">Closest approach ${new Date(f.ts * 1000).toISOString().replace("T", " ").slice(0, 16)} UTC</span><br>
+      Missed Earth by ${f.ld == null ? "?" : f.ld.toFixed(2)} lunar distances
+      (${f.ld == null ? "?" : Math.round(f.ld * 384400).toLocaleString()} km)<br>
+      Size: ~${fmtSize(f.d)} · Speed: ${f.v == null ? "?" : f.v.toFixed(1)} km/s relative to Earth<br>
+      Overhead at closest approach: ${f.lat.toFixed(1)}°, ${f.lng.toFixed(1)}°<br>
+      ${f.haz ? '<span style="color:#ff5d5d">Potentially hazardous</span>' : "Not hazardous"}
+      <span class="m"> · position accuracy: ${f.q}</span></div>`;
+
+  const globe = Globe()($("globe"))
+    .globeImageUrl(IMG + "earth-night.jpg")
+    .bumpImageUrl(IMG + "earth-topology.png")
+    .backgroundImageUrl(IMG + "night-sky.png")
+    .atmosphereColor("#6aa7ff").atmosphereAltitude(0.15)
+    .pathPoints("pts").pathPointLat((p) => p[0]).pathPointLng((p) => p[1]).pathPointAlt((p) => p[2])
+    .pathResolution(1).pathTransitionDuration(0)
+    .pathColor((f) => f.ring ? "rgba(207,214,230,0.35)" : f.color)
+    .pathStroke((f) => f.ring ? 0.4 : f.active ? 1.1 : null)
+    .pathDashLength((f) => f.ring ? 0.01 : 1).pathDashGap((f) => f.ring ? 0.008 : 0)
+    .pathLabel((f) => f.ring ? "1 lunar distance (Moon's distance from Earth), for scale" : tooltip(f))
+    .onPathClick((f) => f.url && window.open(f.url, "_blank", "noopener"))
+    .particlesList((set) => set.items).particleLat((p) => p[0]).particleLng((p) => p[1]).particleAltitude((p) => p[2])
+    .particlesSize(7).particlesSizeAttenuation(false).particlesColor((set) => set.color);
+
+  const controls = globe.controls();
+  controls.autoRotate = true; controls.autoRotateSpeed = 0.3;
+  globe.pointOfView({ lat: 15, lng: 10, altitude: 3.4 });
+  const resize = () => globe.width(innerWidth).height(innerHeight);
+  addEventListener("resize", resize); resize();
+
+  const rgba = (haz, a) => haz ? `rgba(255,93,93,${a})` : `rgba(76,201,240,${a})`;
+  // gradient along the path: faint where it came from, bright where it is heading
+  const gradient = (f, strength) => [rgba(f.haz, 0.08 * strength), rgba(f.haz, 0.95 * strength)];
+
+  function positionAt(f, t) {
+    const x = clamp((t - (f.ts - BEFORE)) / STEP, 0, f.pts.length - 1);
+    const i = Math.min(Math.floor(x), f.pts.length - 2), u = x - i;
+    const a = f.pts[i], b = f.pts[i + 1];
+    let dl = b[1] - a[1];
+    if (dl > 180) dl -= 360; else if (dl < -180) dl += 360;
+    return [a[0] + (b[0] - a[0]) * u, a[1] + dl * u, a[2] + (b[2] - a[2]) * u];
+  }
+
+  function render() {
+    const trail = $("trail").value === "all" ? Infinity : +$("trail").value * DAY;
+    const qmax = QRANK[$("quality").value];
+    const hazOnly = $("hazOnly").checked;
+    const minD = $("minSize").value === "0" ? 0 : Math.pow(10, +$("minSize").value);
+    $("sizeVal").textContent = minD ? "≥ " + fmtSize(minD) : "any";
+
+    const t = state.t, view = [], now = [];
+    for (const f of flybys) {
+      const start = f.ts - BEFORE, end = f.ts + AFTER;
+      if (start > t) break;
+      if (end < t - trail || QRANK[f.q] > qmax || (hazOnly && !f.haz) || (minD && (f.d ?? 0) < minD)) continue;
+      const active = t <= end;
+      view.push(f);
+      if (active) now.push(f);
+      f.nextActive = active;
+    }
+
+    // Rebuild the path layer only when the set (or a path's active state) changes; dots move every frame.
+    const key = view.map((f) => f.id + (f.nextActive ? "a" : "")).join(",") + "|" + qmax + hazOnly + minD;
+    if (key !== state.key) {
+      state.key = key;
+      for (const f of view) {
+        f.active = f.nextActive;
+        f.color = gradient(f, f.active ? 1 : view.length > 400 ? 0.35 : 0.55);
+      }
+      globe.pathsData([moonRing, ...view]);
+    }
+    globe.particlesData([
+      { color: "#4cc9f0", items: now.filter((f) => !f.haz).map((f) => positionAt(f, t)) },
+      { color: "#ff5d5d", items: now.filter((f) => f.haz).map((f) => positionAt(f, t)) },
+    ]);
+
+    $("date").textContent = fmtDate(t);
+    $("time").value = t;
+    $("sCount").textContent = view.length.toLocaleString();
+    $("sHaz").textContent = view.filter((f) => f.haz).length.toLocaleString();
+    $("sNow").textContent = now.length.toLocaleString();
+    const near = view.reduce((m, f) => (f.ld ?? Infinity) < (m?.ld ?? Infinity) ? f : m, null);
+    $("closest").innerHTML = near
+      ? `Closest shown: <b>${esc(near.name)}</b>, missed by ${near.ld.toFixed(2)} lunar distances`
+      : "No flybys in this window.";
+  }
+
+  function tick(nowMs) {
+    if (state.playing && nowMs - state.last > 60) {
+      state.last = nowMs;
+      state.t += (+$("speed").value / 7) * DAY * 0.25;
+      if (state.t >= maxTs) { state.t = maxTs; setPlaying(false); }
+      render();
+    }
+    requestAnimationFrame(tick);
+  }
+  function setPlaying(on) {
+    state.playing = on; $("play").textContent = on ? "❚❚" : "▶";
+    controls.autoRotate = !on;
+  }
+
+  $("toggle").onclick = () => {
+    const open = $("info").classList.toggle("open");
+    $("toggle").setAttribute("aria-expanded", open);
+  };
+  $("play").onclick = () => { if (!state.playing && state.t >= maxTs) state.t = minTs; setPlaying(!state.playing); };
+  $("time").oninput = (e) => { state.t = +e.target.value; render(); };
+  for (const id of ["trail", "quality", "hazOnly", "minSize"]) $(id).oninput = render;
+  controls.addEventListener("start", () => (controls.autoRotate = false));
+
+  render();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

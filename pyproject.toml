@@ -1,0 +1,32 @@
+[project]
+name = "neows-pipeline"
+version = "0.2.0"
+description = "NASA NeoWs asteroid pipeline (Airflow 3 + Postgres/BigQuery + dbt) with a 3D globe viz"
+requires-python = ">=3.11"
+dependencies = [
+    "requests>=2.31",
+    "pandas>=2.2",
+    "pyarrow>=15",
+    "numpy>=1.26",
+    "astropy>=6.0",
+    "fsspec>=2024.2",
+    "sqlalchemy>=1.4",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.pytest.ini_options]
+testpaths = ["airflow/tests"]
+pythonpath = ["airflow"]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["airflow/logs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501", "UP017"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["neows"]

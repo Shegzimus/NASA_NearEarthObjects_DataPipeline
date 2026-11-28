@@ -1,0 +1,10 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: "{{ env_var('RAW_SCHEMA', 'raw') }}"
+    description: Tables loaded by the Airflow DAGs (neows.pipeline), one weekly interval at a time.
+    tables:
+      - name: neo_observation
+      - name: close_approach
+      - name: sbdb_orbit
