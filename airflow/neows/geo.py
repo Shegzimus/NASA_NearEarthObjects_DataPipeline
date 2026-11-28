@@ -16,6 +16,10 @@ K_GAUSS = 0.01720209895  # Gaussian gravitational constant, rad/day (AU^1.5)
 OBLIQUITY = np.radians(23.4392911)  # J2000 mean obliquity
 AU_KM = 149_597_870.7
 UNIX_EPOCH_JD = 2440587.5
+LD_KM = 384_400.0  # mean Earth-Moon distance ("lunar distance")
+
+# Flyby path sampling: every 6 hours from 3 days before to 3 days after closest approach.
+PATH_OFFSETS_HOURS = np.arange(-72, 73, 6)
 
 QUALITY_GOOD_PCT = 5.0
 QUALITY_ROUGH_PCT = 25.0
@@ -81,6 +85,53 @@ def quality_label(error_pct: float) -> str:
     return "poor"
 
 
+def _to_jd(ts_col) -> np.ndarray:
+    ts = pd.to_datetime(ts_col, utc=True)
+    # normalise to ns resolution first: pandas >= 3 may store datetimes at µs resolution
+    return (ts.dt.as_unit("ns").astype("int64").to_numpy() / 1e9) / 86400.0 + UNIX_EPOCH_JD
+
+
+def _sky_position(d: pd.DataFrame, t_jd: np.ndarray, frame_gmst_deg: np.ndarray):
+    """Geocentric (lat, lon, distance_au) of each row's asteroid at `t_jd`.
+
+    Longitude is right ascension minus `frame_gmst_deg`. Passing the sidereal time of the sample
+    itself gives the overhead point at that instant. Passing a fixed sidereal time keeps every sample
+    in one non-rotating (sky) frame.
+    """
+    helio = heliocentric_equatorial(
+        d["a_au"], d["e"], d["i_deg"], d["om_deg"], d["w_deg"], d["ma_deg"], d["epoch_jd"], t_jd
+    )
+    geo = helio - earth_heliocentric(t_jd)
+    dist_au = np.linalg.norm(geo, axis=1)
+    lat = np.degrees(np.arcsin(geo[:, 2] / dist_au))
+    ra = np.degrees(np.arctan2(geo[:, 1], geo[:, 0]))
+    lon = np.mod(ra - frame_gmst_deg + 180.0, 360.0) - 180.0
+    return lat, lon, dist_au
+
+
+def compute_flyby_paths(
+    df: pd.DataFrame, offsets_hours: np.ndarray = PATH_OFFSETS_HOURS
+) -> np.ndarray:
+    """Each approach's trajectory past Earth, shape (N, K, 3): lat, lon, distance in lunar distances.
+
+    Samples run from 3 days before to 3 days after closest approach. They are expressed in the sky
+    frame frozen at the moment of closest approach (fixed sidereal time). The sample at offset 0
+    therefore coincides with `compute_subpoints`, and the path shows the true straight-ish line the
+    asteroid travels through space. Using an Earth-fixed frame instead would wind every path into a
+    spiral, because the planet rotates underneath.
+    Rows must hold valid elliptical elements (as returned by the geo join).
+    """
+    n, k = len(df), len(offsets_hours)
+    if n == 0:
+        return np.empty((0, k, 3))
+    t0 = _to_jd(df["approach_ts_utc"])
+    t = (t0[:, None] + offsets_hours[None, :] / 24.0).ravel()
+    rep = df.loc[df.index.repeat(k)].reset_index(drop=True)
+    frame = np.repeat(gmst_deg(t0), k)
+    lat, lon, dist_au = _sky_position(rep, t, frame)
+    return np.stack([lat, lon, dist_au * AU_KM / LD_KM], axis=1).reshape(n, k, 3)
+
+
 def compute_subpoints(df: pd.DataFrame) -> pd.DataFrame:
     """Compute overhead lat/lon for rows holding orbit elements and an approach timestamp.
 
@@ -102,18 +153,8 @@ def compute_subpoints(df: pd.DataFrame) -> pd.DataFrame:
     if d.empty:
         return pd.DataFrame(columns=out_cols)
 
-    ts = pd.to_datetime(d["approach_ts_utc"], utc=True)
-    # normalise to ns resolution first: pandas >= 3 may store datetimes at µs resolution
-    t_jd = (ts.dt.as_unit("ns").astype("int64").to_numpy() / 1e9) / 86400.0 + UNIX_EPOCH_JD
-
-    helio = heliocentric_equatorial(
-        d["a_au"], d["e"], d["i_deg"], d["om_deg"], d["w_deg"], d["ma_deg"], d["epoch_jd"], t_jd
-    )
-    geo = helio - earth_heliocentric(t_jd)
-    dist_au = np.linalg.norm(geo, axis=1)
-    dec = np.degrees(np.arcsin(geo[:, 2] / dist_au))
-    ra = np.degrees(np.arctan2(geo[:, 1], geo[:, 0]))
-    lon = np.mod(ra - gmst_deg(t_jd) + 180.0, 360.0) - 180.0
+    t_jd = _to_jd(d["approach_ts_utc"])
+    lat, lon, dist_au = _sky_position(d, t_jd, gmst_deg(t_jd))
 
     dist_km = dist_au * AU_KM
     miss = d["miss_distance_km"].to_numpy(float)
@@ -124,7 +165,7 @@ def compute_subpoints(df: pd.DataFrame) -> pd.DataFrame:
         {
             "asteroid_id": d["asteroid_id"].to_numpy(),
             "approach_ts_utc": d["approach_ts_utc"].to_numpy(),
-            "lat": dec,
+            "lat": lat,
             "lon": lon,
             "geo_distance_km": dist_km,
             "distance_error_pct": err,

@@ -55,3 +55,42 @@ def test_subpoints_skips_unusable_orbits_and_stays_in_range():
     out = geo.compute_subpoints(df)
     assert out["asteroid_id"].tolist() == ["1"]
     assert -90 <= out.lat[0] <= 90 and -180 <= out.lon[0] < 180
+
+
+def _approach(**over):
+    base = dict(
+        asteroid_id="1",
+        approach_ts_utc=pd.Timestamp("2024-06-01 12:00", tz="UTC"),
+        miss_distance_km=1e7,
+        epoch_jd=2460400.5,
+        e=0.3,
+        a_au=1.2,
+        i_deg=5.0,
+        om_deg=100.0,
+        w_deg=50.0,
+        ma_deg=20.0,
+    )
+    return {**base, **over}
+
+
+def test_flyby_path_centre_matches_subpoint():
+    df = pd.DataFrame([_approach(), _approach(asteroid_id="2", ma_deg=200.0)])
+    paths = geo.compute_flyby_paths(df)
+    sub = geo.compute_subpoints(df)
+    assert paths.shape == (2, len(geo.PATH_OFFSETS_HOURS), 3)
+    centre = list(geo.PATH_OFFSETS_HOURS).index(0)
+    np.testing.assert_allclose(paths[:, centre, 0], sub["lat"], atol=1e-9)
+    np.testing.assert_allclose(paths[:, centre, 1], sub["lon"], atol=1e-9)
+    np.testing.assert_allclose(paths[:, centre, 2], sub["geo_distance_km"] / geo.LD_KM, rtol=1e-9)
+
+
+def test_flyby_path_is_smooth_in_the_sky_frame():
+    # In a frozen sky frame consecutive 6-hour samples move a little, not ~90 degrees of Earth spin
+    paths = geo.compute_flyby_paths(pd.DataFrame([_approach()]))
+    step = np.abs(np.diff(paths[0, :, 1]))
+    step = np.minimum(step, 360 - step)
+    assert step.max() < 20
+
+
+def test_flyby_paths_empty():
+    assert geo.compute_flyby_paths(pd.DataFrame(columns=list(_approach()))).shape[0] == 0

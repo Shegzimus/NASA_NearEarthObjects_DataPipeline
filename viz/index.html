@@ -71,20 +71,21 @@
 <section id="info" class="panel">
   <button id="toggle" aria-expanded="false">Filters</button>
   <h1>Asteroids over Earth</h1>
-  <p class="sub">Where on the planet each near-Earth asteroid was directly overhead at its closest approach.</p>
+  <p class="sub">Near-Earth asteroids flying past us: each line is a real trajectory through space over the 3 days before and after its closest approach.</p>
   <p id="closest"></p>
   <div class="stats">
-    <div class="stat"><b id="sCount">–</b><span>in view</span></div>
+    <div class="stat"><b id="sCount">–</b><span>flybys shown</span></div>
     <div class="stat"><b id="sHaz">–</b><span>potentially hazardous</span></div>
     <div class="stat"><b id="sTotal">–</b><span>approaches in data</span></div>
-    <div class="stat"><b id="sBig">–</b><span>largest in view</span></div>
+    <div class="stat"><b id="sNow">–</b><span>passing right now</span></div>
   </div>
   <div class="legend">
     <span><i class="dot" style="background:var(--safe)"></i>non-hazardous</span>
     <span><i class="dot" style="background:var(--hazard)"></i>potentially hazardous</span>
+    <span><i class="dot" style="background:transparent;border:1px dashed #cfd6e6"></i>Moon's distance</span>
   </div>
   <fieldset>
-    <label>Trail length
+    <label>Show flybys from the last
       <select id="trail">
         <option value="3">3 days</option>
         <option value="7" selected>1 week</option>
@@ -105,10 +106,12 @@
   </fieldset>
   <details>
     <summary>How to read this</summary>
-    <p><b>Pin position</b>: the point on Earth's surface directly beneath the asteroid at closest approach.</p>
-    <p><b>Pin height</b>: miss distance on a log scale (tall = farther away). <b>Thickness</b>: estimated diameter.</p>
-    <p><b>Caveat</b>: positions come from two-body orbit maths on JPL's orbital elements, not a full n-body ephemeris. Each point is checked against NASA's own miss distance; "accuracy" is how closely the two agree.</p>
-    <p>Data: NASA NeoWs + JPL SBDB. Drag to rotate, scroll to zoom, click a pin for its JPL page.</p>
+    <p><b>These asteroids orbit the Sun, not Earth.</b> None of them hit us; each one sweeps past on a nearly straight line and keeps going. The closest in this data came within about 0.7 lunar distances.</p>
+    <p><b>Lines</b>: each asteroid's path from 3 days before to 3 days after its closest approach. The line brightens in the direction of travel, and a dot rides along it while it is passing.</p>
+    <p><b>Distance</b> from Earth is on a log scale, so near and far flybys both fit; that also makes straight paths look gently curved. The dashed ring marks the Moon's distance (1 lunar distance, 384,400 km) for scale.</p>
+    <p><b>Frame</b>: each path is drawn against the stars as they stood at its closest approach, so its nearest point floats above the place on Earth the asteroid was directly over at that moment.</p>
+    <p><b>Caveat</b>: positions come from two-body orbit maths on JPL's orbital elements, checked against NASA's own miss distance; "accuracy" is how closely the two agree.</p>
+    <p>Data: NASA NeoWs + JPL SBDB. Drag to rotate, scroll to zoom, click a path for its JPL page.</p>
   </details>
 </section>
 
@@ -130,60 +133,87 @@
 <script>
 (() => {
   const IMG = "https://cdn.jsdelivr.net/npm/three-globe@2.45.6/example/img/";
-  const DAY = 86400;
+  const DAY = 86400, HOUR = 3600;
   const $ = (id) => document.getElementById(id);
   const raw = window.NEOWS_DATA;
   if (!raw || !raw.rows || !raw.rows.length) { $("error").style.display = "flex"; return; }
 
   const F = Object.fromEntries(raw.fields.map((f, i) => [f, i]));
   const QRANK = { good: 0, rough: 1, poor: 2 };
-  const pts = raw.rows.map((r) => ({
-    ts: r[F.ts], lat: r[F.lat], lng: r[F.lon], name: r[F.name], d: r[F.diameter_m],
-    haz: !!r[F.hazardous], ld: r[F.miss_ld], v: r[F.velocity_kms],
-    q: r[F.quality], err: r[F.error_pct], url: r[F.jpl_url],
-  })).sort((a, b) => a.ts - b.ts);
+  const OFFS = raw.path_offsets_hours || [];
+  const STEP = OFFS.length > 1 ? (OFFS[1] - OFFS[0]) * HOUR : 1;
+  const BEFORE = OFFS.length ? -OFFS[0] * HOUR : 0, AFTER = OFFS.length ? OFFS[OFFS.length - 1] * HOUR : 0;
 
-  const minTs = pts[0].ts, maxTs = pts[pts.length - 1].ts;
   const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
-  const altitude = (ld) => 0.01 + 0.34 * clamp((Math.log10(Math.max(ld ?? 1, 0.03)) + 1.5) / (Math.log10(80) + 1.5), 0, 1);
-  const radius = (d) => 0.16 + 0.5 * clamp((Math.log10(Math.max(d ?? 30, 10)) - 1) / 2.6, 0, 1);
+  // log distance: 0.1 lunar distances -> just above the surface, 600 LD -> ~1.1 globe radii out
+  const altitude = (ld) => 0.03 + 1.1 * clamp(Math.log10(Math.max(ld, 0.1) * 10) / Math.log10(6000), 0, 1);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmtDate = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
   const fmtSize = (d) => d == null ? "unknown" : d >= 1000 ? (d / 1000).toFixed(2) + " km" : Math.round(d) + " m";
 
-  const state = { t: minTs + 14 * DAY, playing: false, last: 0 };
-  $("time").min = minTs; $("time").max = maxTs; $("time").step = 3600 * 6;
+  const flybys = raw.rows.map((r, i) => {
+    const flat = r[F.path] || [];
+    const pts = [];
+    for (let k = 0; k + 2 < flat.length; k += 3) pts.push([flat[k], flat[k + 1], altitude(flat[k + 2])]);
+    return {
+      id: i, ts: r[F.ts], lat: r[F.lat], lng: r[F.lon], name: r[F.name], d: r[F.diameter_m],
+      haz: !!r[F.hazardous], ld: r[F.miss_ld], v: r[F.velocity_kms], q: r[F.quality],
+      err: r[F.error_pct], url: r[F.jpl_url], pts,
+    };
+  }).filter((f) => f.pts.length > 1).sort((a, b) => a.ts - b.ts);
+  if (!flybys.length) { $("error").style.display = "flex"; return; }
+
+  const minTs = flybys[0].ts - BEFORE, maxTs = flybys[flybys.length - 1].ts + AFTER;
+  const state = { t: Math.min(maxTs, flybys[0].ts + 10 * DAY), playing: false, last: 0, key: "" };
+  $("time").min = minTs; $("time").max = maxTs; $("time").step = HOUR * 6;
   $("range").textContent = fmtDate(minTs) + " → " + fmtDate(maxTs);
-  $("sTotal").textContent = pts.length.toLocaleString();
-  state.t = Math.min(maxTs, minTs + 14 * DAY);
+  $("sTotal").textContent = flybys.length.toLocaleString();
+
+  // Dashed ring at 1 lunar distance, for scale (in the equatorial plane; not the Moon's actual orbit plane)
+  const moonRing = { ring: true, pts: Array.from({ length: 73 }, (_, i) => [0, -180 + i * 5, altitude(1)]) };
+
+  const tooltip = (f) => `<div class="tip"><b>${esc(f.name)}</b><br>
+      <span class="m">Closest approach ${new Date(f.ts * 1000).toISOString().replace("T", " ").slice(0, 16)} UTC</span><br>
+      Missed Earth by ${f.ld == null ? "?" : f.ld.toFixed(2)} lunar distances
+      (${f.ld == null ? "?" : Math.round(f.ld * 384400).toLocaleString()} km)<br>
+      Size: ~${fmtSize(f.d)} · Speed: ${f.v == null ? "?" : f.v.toFixed(1)} km/s relative to Earth<br>
+      Overhead at closest approach: ${f.lat.toFixed(1)}°, ${f.lng.toFixed(1)}°<br>
+      ${f.haz ? '<span style="color:#ff5d5d">Potentially hazardous</span>' : "Not hazardous"}
+      <span class="m"> · position accuracy: ${f.q}</span></div>`;
 
   const globe = Globe()($("globe"))
     .globeImageUrl(IMG + "earth-night.jpg")
     .bumpImageUrl(IMG + "earth-topology.png")
     .backgroundImageUrl(IMG + "night-sky.png")
-    .atmosphereColor("#6aa7ff").atmosphereAltitude(0.18)
-    .pointLat("lat").pointLng("lng").pointAltitude((p) => altitude(p.ld)).pointRadius((p) => radius(p.d))
-    .pointColor((p) => p.color).pointResolution(8)
-    .pointLabel((p) => `<div class="tip"><b>${esc(p.name)}</b><br>
-      <span class="m">${new Date(p.ts * 1000).toISOString().replace("T", " ").slice(0, 16)} UTC</span><br>
-      Miss distance: ${p.ld == null ? "?" : p.ld.toFixed(2)} lunar distances<br>
-      Size: ~${fmtSize(p.d)} · Speed: ${p.v == null ? "?" : p.v.toFixed(1)} km/s<br>
-      ${p.haz ? '<span style="color:#ff5d5d">Potentially hazardous</span>' : "Not hazardous"}<br>
-      <span class="m">Position accuracy: ${p.q} (${p.err == null ? "?" : p.err.toFixed(1)}% off)</span></div>`)
-    .onPointClick((p) => p.url && window.open(p.url, "_blank", "noopener"))
-    .ringsData([]).ringLat("lat").ringLng("lng").ringColor(() => (t) => `rgba(255,93,93,${1 - t})`)
-    .ringMaxRadius(4).ringPropagationSpeed(3).ringRepeatPeriod(1200);
+    .atmosphereColor("#6aa7ff").atmosphereAltitude(0.15)
+    .pathPoints("pts").pathPointLat((p) => p[0]).pathPointLng((p) => p[1]).pathPointAlt((p) => p[2])
+    .pathResolution(1).pathTransitionDuration(0)
+    .pathColor((f) => f.ring ? "rgba(207,214,230,0.35)" : f.color)
+    .pathStroke((f) => f.ring ? 0.4 : f.active ? 1.1 : null)
+    .pathDashLength((f) => f.ring ? 0.01 : 1).pathDashGap((f) => f.ring ? 0.008 : 0)
+    .pathLabel((f) => f.ring ? "1 lunar distance (Moon's distance from Earth), for scale" : tooltip(f))
+    .onPathClick((f) => f.url && window.open(f.url, "_blank", "noopener"))
+    .particlesList((set) => set.items).particleLat((p) => p[0]).particleLng((p) => p[1]).particleAltitude((p) => p[2])
+    .particlesSize(7).particlesSizeAttenuation(false).particlesColor((set) => set.color);
 
   const controls = globe.controls();
-  controls.autoRotate = true; controls.autoRotateSpeed = 0.35;
-  globe.pointOfView({ lat: 20, lng: 10, altitude: 2.6 });
+  controls.autoRotate = true; controls.autoRotateSpeed = 0.3;
+  globe.pointOfView({ lat: 15, lng: 10, altitude: 3.4 });
   const resize = () => globe.width(innerWidth).height(innerHeight);
   addEventListener("resize", resize); resize();
 
-  const colorFor = (p, age, span) => {
-    const fade = span === Infinity ? 0.85 : 0.25 + 0.75 * (1 - age / span);
-    return p.haz ? `rgba(255,93,93,${fade})` : `rgba(76,201,240,${fade})`;
-  };
+  const rgba = (haz, a) => haz ? `rgba(255,93,93,${a})` : `rgba(76,201,240,${a})`;
+  // gradient along the path: faint where it came from, bright where it is heading
+  const gradient = (f, strength) => [rgba(f.haz, 0.08 * strength), rgba(f.haz, 0.95 * strength)];
+
+  function positionAt(f, t) {
+    const x = clamp((t - (f.ts - BEFORE)) / STEP, 0, f.pts.length - 1);
+    const i = Math.min(Math.floor(x), f.pts.length - 2), u = x - i;
+    const a = f.pts[i], b = f.pts[i + 1];
+    let dl = b[1] - a[1];
+    if (dl > 180) dl -= 360; else if (dl < -180) dl += 360;
+    return [a[0] + (b[0] - a[0]) * u, a[1] + dl * u, a[2] + (b[2] - a[2]) * u];
+  }
 
   function render() {
     const trail = $("trail").value === "all" ? Infinity : +$("trail").value * DAY;
@@ -192,41 +222,55 @@
     const minD = $("minSize").value === "0" ? 0 : Math.pow(10, +$("minSize").value);
     $("sizeVal").textContent = minD ? "≥ " + fmtSize(minD) : "any";
 
-    const lo = trail === Infinity ? -Infinity : state.t - trail;
-    const view = [];
-    for (const p of pts) {
-      if (p.ts > state.t) break;
-      if (p.ts < lo || QRANK[p.q] > qmax || (hazOnly && !p.haz) || (minD && (p.d ?? 0) < minD)) continue;
-      p.color = colorFor(p, state.t - p.ts, trail);
-      view.push(p);
+    const t = state.t, view = [], now = [];
+    for (const f of flybys) {
+      const start = f.ts - BEFORE, end = f.ts + AFTER;
+      if (start > t) break;
+      if (end < t - trail || QRANK[f.q] > qmax || (hazOnly && !f.haz) || (minD && (f.d ?? 0) < minD)) continue;
+      const active = t <= end;
+      view.push(f);
+      if (active) now.push(f);
+      f.nextActive = active;
     }
-    globe.pointsData(view);
-    globe.ringsData(trail === Infinity ? [] : view.filter((p) => p.haz && state.t - p.ts < 3 * DAY));
 
-    $("date").textContent = fmtDate(state.t);
-    $("time").value = state.t;
+    // Rebuild the path layer only when the set (or a path's active state) changes; dots move every frame.
+    const key = view.map((f) => f.id + (f.nextActive ? "a" : "")).join(",") + "|" + qmax + hazOnly + minD;
+    if (key !== state.key) {
+      state.key = key;
+      for (const f of view) {
+        f.active = f.nextActive;
+        f.color = gradient(f, f.active ? 1 : view.length > 400 ? 0.35 : 0.55);
+      }
+      globe.pathsData([moonRing, ...view]);
+    }
+    globe.particlesData([
+      { color: "#4cc9f0", items: now.filter((f) => !f.haz).map((f) => positionAt(f, t)) },
+      { color: "#ff5d5d", items: now.filter((f) => f.haz).map((f) => positionAt(f, t)) },
+    ]);
+
+    $("date").textContent = fmtDate(t);
+    $("time").value = t;
     $("sCount").textContent = view.length.toLocaleString();
-    $("sHaz").textContent = view.filter((p) => p.haz).length.toLocaleString();
-    const big = view.reduce((m, p) => (p.d ?? 0) > (m?.d ?? 0) ? p : m, null);
-    $("sBig").textContent = big ? fmtSize(big.d) : "–";
-    const near = view.reduce((m, p) => (p.ld ?? Infinity) < (m?.ld ?? Infinity) ? p : m, null);
-    $("closest").innerHTML = near ? `Closest in view: <b>${esc(near.name)}</b>, ${near.ld.toFixed(2)} lunar distances away` : "Nothing in view for this window.";
+    $("sHaz").textContent = view.filter((f) => f.haz).length.toLocaleString();
+    $("sNow").textContent = now.length.toLocaleString();
+    const near = view.reduce((m, f) => (f.ld ?? Infinity) < (m?.ld ?? Infinity) ? f : m, null);
+    $("closest").innerHTML = near
+      ? `Closest shown: <b>${esc(near.name)}</b>, missed by ${near.ld.toFixed(2)} lunar distances`
+      : "No flybys in this window.";
   }
 
-  function tick(now) {
-    if (state.playing) {
-      if (now - state.last > 90) {
-        state.last = now;
-        state.t += (+$("speed").value / 7) * DAY;
-        if (state.t >= maxTs) { state.t = maxTs; setPlaying(false); }
-        render();
-      }
+  function tick(nowMs) {
+    if (state.playing && nowMs - state.last > 60) {
+      state.last = nowMs;
+      state.t += (+$("speed").value / 7) * DAY * 0.25;
+      if (state.t >= maxTs) { state.t = maxTs; setPlaying(false); }
+      render();
     }
     requestAnimationFrame(tick);
   }
   function setPlaying(on) {
     state.playing = on; $("play").textContent = on ? "❚❚" : "▶";
-    controls.autoRotate = on ? false : true;
+    controls.autoRotate = !on;
   }
 
   $("toggle").onclick = () => {

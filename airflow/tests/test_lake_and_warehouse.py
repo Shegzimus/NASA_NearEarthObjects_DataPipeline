@@ -2,6 +2,7 @@ import json
 from datetime import date
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from neows import lake
@@ -69,9 +70,13 @@ def test_write_export(tmp_path):
     assert write_export(df, out) == 1
     doc = json.loads(out.read_text())
     assert out.with_suffix(".js").read_text().startswith("window.NEOWS_DATA={")
-    assert doc["rows"][0][:3] == [1704201240, 12.346, -45.679] and len(doc["fields"]) == len(
-        doc["rows"][0]
-    )
+    assert doc["rows"][0][:3] == [1704201240, 12.346, -45.679]
+    assert len(doc["fields"]) == len(doc["rows"][0]) and doc["rows"][0][-1] is None
+    assert doc["path_offsets_hours"][0] == -72
+
+    paths = np.array([[[1.234, 5.678, 9.87654], [2.0, 3.0, 4.0]]])
+    write_export(df, out, paths)
+    assert json.loads(out.read_text())["rows"][0][-1] == [1.23, 5.68, 9.877, 2.0, 3.0, 4.0]
 
 
 def test_expected_weeks_are_complete_mondays():

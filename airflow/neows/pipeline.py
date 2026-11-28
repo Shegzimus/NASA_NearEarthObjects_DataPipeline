@@ -26,6 +26,7 @@ EXPORT_FIELDS = [
     "quality",
     "error_pct",
     "jpl_url",
+    "path",  # flat [lat, lon, dist_ld, ...] samples at geo.PATH_OFFSETS_HOURS around closest approach
 ]
 
 
@@ -98,7 +99,8 @@ def export_viz(settings: Settings | None = None, wh: Warehouse | None = None) ->
     wh = wh or get_warehouse(s)
     sql = f"""
         SELECT f.approach_ts_utc, g.lat, g.lon, d.name, d.diameter_m_mean, d.is_hazardous,
-               f.miss_distance_ld, f.velocity_km_s, g.position_quality, g.distance_error_pct, d.jpl_url
+               f.miss_distance_ld, f.velocity_km_s, g.position_quality, g.distance_error_pct, d.jpl_url,
+               d.epoch_jd, d.e, d.a_au, d.i_deg, d.om_deg, d.w_deg, d.ma_deg
         FROM {wh.ref("marts", "fct_approach_geo")} g
         JOIN {wh.ref("marts", "fct_close_approach")} f
           ON f.asteroid_id = g.asteroid_id AND f.approach_ts_utc = g.approach_ts_utc
@@ -106,12 +108,21 @@ def export_viz(settings: Settings | None = None, wh: Warehouse | None = None) ->
         ORDER BY f.approach_ts_utc
     """
     df = wh.read_sql(sql)
-    return write_export(df, s.export_path)
+    paths = geo.compute_flyby_paths(df)
+    return write_export(df, s.export_path, paths)
 
 
-def write_export(df: pd.DataFrame, path) -> int:
+def _flat_path(samples) -> list[float]:
+    out = []
+    for lat, lon, ld in samples:
+        out += [round(float(lat), 2), round(float(lon), 2), round(float(ld), 3)]
+    return out
+
+
+def write_export(df: pd.DataFrame, path, paths=None) -> int:
+    """Write the globe data. `paths` is the (N, K, 3) output of geo.compute_flyby_paths, or None."""
     rows = []
-    for r in df.itertuples(index=False):
+    for i, r in enumerate(df.itertuples(index=False)):
         ts = pd.Timestamp(r.approach_ts_utc)
         rows.append(
             [
@@ -126,10 +137,12 @@ def write_export(df: pd.DataFrame, path) -> int:
                 r.position_quality,
                 None if pd.isna(r.distance_error_pct) else round(float(r.distance_error_pct), 1),
                 r.jpl_url,
+                None if paths is None else _flat_path(paths[i]),
             ]
         )
     doc = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "path_offsets_hours": [int(h) for h in geo.PATH_OFFSETS_HOURS],
         "fields": EXPORT_FIELDS,
         "rows": rows,
     }
