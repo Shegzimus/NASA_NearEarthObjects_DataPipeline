@@ -143,3 +143,22 @@
 - There is still a schema mismatch between bigquery and airflow. 
 - Bigquery expect cpp_type INT32 and not INT64.
 - I need to device a sure way to generate a bqschema in the form of a json file, from transformed columns and pass that into BQ ahead of the final upload.
+
+## [2026-11-28]
+**Overhaul: local-first pipeline and an asteroid globe**
+
+- Picked the project back up. Audit found the old DAGs called the extract/transform functions at
+  parse time (`python_callable=func(date)`), swallowed every exception with `print`, mixed relative
+  and absolute paths, stored dates as int days with `0.0`/1970 fill values, and fetched the same
+  API window twice.
+- Replaced `pipelines/` + `utils/` + three DAG files with a small importable package (`neows`) and
+  three DAGs on Airflow 3 / LocalExecutor. History is now just backfill of one weekly DAG.
+- Storage is local by default (Postgres + file lake); GCS/BigQuery sits behind `BACKEND=gcp`.
+- dbt owns the marts (portable between Postgres and BigQuery); the old hard-coded SQL files are gone.
+- NeoWs asteroid ids are not JPL SPK-IDs (checked: not a constant offset). Joined orbit data on the
+  provisional designation instead: 99.7 % match.
+- Overhead lat/lon from two-body orbit maths, checked against NASA's miss distance (median error
+  about 0.7 %) and spot-checked against JPL Horizons (about 0.1 degrees).
+- Security: nothing secret was ever committed, but the raw parquet embedded the API key in
+  `links.self`; raw responses are now scrubbed. The 2024 service-account key still exists locally and
+  should be revoked in GCP.

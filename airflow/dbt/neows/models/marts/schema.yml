@@ -1,0 +1,35 @@
+version: 2
+
+models:
+  - name: dim_asteroid
+    columns:
+      - name: asteroid_id
+        data_tests: [unique, not_null]
+      - name: name
+        data_tests: [not_null]
+      - name: is_hazardous
+        data_tests: [not_null]
+
+  - name: fct_close_approach
+    columns:
+      - name: asteroid_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_asteroid')
+                field: asteroid_id
+      - name: approach_ts_utc
+        data_tests: [not_null]
+      - name: orbiting_body
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["Earth", "Merc", "Venus", "Mars", "Juptr", "Satrn", "Uranus", "Neptn"]
+              config:
+                severity: warn
+
+  - name: mart_weekly_summary
+    columns:
+      - name: week_start
+        data_tests: [unique, not_null]

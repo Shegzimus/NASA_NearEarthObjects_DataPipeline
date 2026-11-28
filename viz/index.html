@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asteroids Over Earth</title>
+<style>
+  :root {
+    --bg: #05070d;
+    --panel: rgba(12, 16, 28, 0.82);
+    --line: rgba(255, 255, 255, 0.12);
+    --text: #e8ecf4;
+    --muted: #96a0b5;
+    --safe: #4cc9f0;
+    --hazard: #ff5d5d;
+    --accent: #f7b955;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  #globe { position: fixed; inset: 0; }
+  .panel { position: fixed; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  #info { top: 16px; left: 16px; width: 300px; max-height: calc(100% - 140px); overflow: auto; padding: 16px; }
+  h1 { font-size: 18px; margin: 0 0 4px; letter-spacing: .2px; }
+  .sub { color: var(--muted); margin: 0 0 12px; font-size: 13px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+  .stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .legend { display: flex; gap: 14px; color: var(--muted); font-size: 12px; margin: 4px 0 12px; flex-wrap: wrap; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+  fieldset { border: 0; padding: 0; margin: 0 0 10px; }
+  label { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; color: var(--muted); }
+  select, input[type=range] { accent-color: var(--accent); }
+  select { background: #0d1220; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+  details { color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--line); padding-top: 10px; }
+  summary { cursor: pointer; color: var(--text); }
+  details p { margin: 8px 0 0; }
+  #closest { color: var(--text); font-size: 13px; margin: 0 0 8px; }
+  #controls { left: 50%; transform: translateX(-50%); bottom: 16px; width: min(760px, calc(100% - 32px));
+    padding: 10px 14px; display: flex; align-items: center; gap: 12px; }
+  #play { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); background: #151b2e;
+    color: var(--text); font-size: 16px; cursor: pointer; flex: none; }
+  #play:hover, #play:focus-visible { border-color: var(--accent); outline: none; }
+  #timeWrap { flex: 1; min-width: 0; }
+  #time { width: 100%; }
+  #date { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .row { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
+  #error { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; text-align: center; }
+  #error div { max-width: 520px; }
+  code { background: #121a2e; padding: 1px 5px; border-radius: 4px; }
+  .tip { font: 13px/1.4 system-ui, sans-serif; color: #e8ecf4; background: rgba(8,11,20,.94);
+    border: 1px solid rgba(255,255,255,.18); border-radius: 8px; padding: 8px 10px; }
+  .tip b { font-size: 14px; }
+  .tip .m { color: #96a0b5; }
+  #toggle { display: none; float: right; background: #151b2e; color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 3px 9px; cursor: pointer; font: inherit; font-size: 12px; }
+  @media (max-width: 700px) {
+    #toggle { display: inline-block; }
+    #info:not(.open) .legend, #info:not(.open) fieldset, #info:not(.open) details { display: none; }
+    #info { width: calc(100% - 32px); max-height: 60%; top: 8px; left: 16px; padding: 12px; }
+    .stats { grid-template-columns: repeat(4, 1fr); } .stat b { font-size: 16px; }
+    #controls { bottom: 8px; }
+  }
+</style>
+</head>
+<body>
+<div id="globe" aria-label="3D globe of asteroid close approaches"></div>
+
+<section id="info" class="panel">
+  <button id="toggle" aria-expanded="false">Filters</button>
+  <h1>Asteroids over Earth</h1>
+  <p class="sub">Where on the planet each near-Earth asteroid was directly overhead at its closest approach.</p>
+  <p id="closest"></p>
+  <div class="stats">
+    <div class="stat"><b id="sCount">–</b><span>in view</span></div>
+    <div class="stat"><b id="sHaz">–</b><span>potentially hazardous</span></div>
+    <div class="stat"><b id="sTotal">–</b><span>approaches in data</span></div>
+    <div class="stat"><b id="sBig">–</b><span>largest in view</span></div>
+  </div>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--safe)"></i>non-hazardous</span>
+    <span><i class="dot" style="background:var(--hazard)"></i>potentially hazardous</span>
+  </div>
+  <fieldset>
+    <label>Trail length
+      <select id="trail">
+        <option value="3">3 days</option>
+        <option value="7" selected>1 week</option>
+        <option value="30">1 month</option>
+        <option value="90">3 months</option>
+        <option value="all">Everything</option>
+      </select></label>
+    <label>Position accuracy
+      <select id="quality">
+        <option value="good">Reliable only (&lt;5% off)</option>
+        <option value="rough" selected>Reliable + rough (&lt;25%)</option>
+        <option value="poor">All, even poor</option>
+      </select></label>
+    <label>Hazardous only <input type="checkbox" id="hazOnly"></label>
+    <label>Min. size <span id="sizeVal">any</span></label>
+    <input type="range" id="minSize" min="0" max="3" step="0.05" value="0" aria-label="Minimum diameter" style="width:100%">
+    <label>Speed <input type="range" id="speed" min="1" max="30" value="7" style="width:130px"></label>
+  </fieldset>
+  <details>
+    <summary>How to read this</summary>
+    <p><b>Pin position</b>: the point on Earth's surface directly beneath the asteroid at closest approach.</p>
+    <p><b>Pin height</b>: miss distance on a log scale (tall = farther away). <b>Thickness</b>: estimated diameter.</p>
+    <p><b>Caveat</b>: positions come from two-body orbit maths on JPL's orbital elements, not a full n-body ephemeris. Each point is checked against NASA's own miss distance; "accuracy" is how closely the two agree.</p>
+    <p>Data: NASA NeoWs + JPL SBDB. Drag to rotate, scroll to zoom, click a pin for its JPL page.</p>
+  </details>
+</section>
+
+<section id="controls" class="panel">
+  <button id="play" aria-label="Play or pause">▶</button>
+  <div id="timeWrap">
+    <div class="row"><span id="date">–</span><span id="range"></span></div>
+    <input type="range" id="time" min="0" max="1" step="1" value="0" aria-label="Date">
+  </div>
+</section>
+
+<div id="error"><div>
+  <h1>No data yet</h1>
+  <p>Run the pipeline (or <code>python -m neows export</code>) to generate <code>viz/data/approaches.js</code>, then reload this page.</p>
+</div></div>
+
+<script src="data/approaches.js" onerror="window.NEOWS_MISSING = true"></script>
+<script src="https://cdn.jsdelivr.net/npm/globe.gl@2.46.2/dist/globe.gl.min.js"></script>
+<script>
+(() => {
+  const IMG = "https://cdn.jsdelivr.net/npm/three-globe@2.45.6/example/img/";
+  const DAY = 86400;
+  const $ = (id) => document.getElementById(id);
+  const raw = window.NEOWS_DATA;
+  if (!raw || !raw.rows || !raw.rows.length) { $("error").style.display = "flex"; return; }
+
+  const F = Object.fromEntries(raw.fields.map((f, i) => [f, i]));
+  const QRANK = { good: 0, rough: 1, poor: 2 };
+  const pts = raw.rows.map((r) => ({
+    ts: r[F.ts], lat: r[F.lat], lng: r[F.lon], name: r[F.name], d: r[F.diameter_m],
+    haz: !!r[F.hazardous], ld: r[F.miss_ld], v: r[F.velocity_kms],
+    q: r[F.quality], err: r[F.error_pct], url: r[F.jpl_url],
+  })).sort((a, b) => a.ts - b.ts);
+
+  const minTs = pts[0].ts, maxTs = pts[pts.length - 1].ts;
+  const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+  const altitude = (ld) => 0.01 + 0.34 * clamp((Math.log10(Math.max(ld ?? 1, 0.03)) + 1.5) / (Math.log10(80) + 1.5), 0, 1);
+  const radius = (d) => 0.16 + 0.5 * clamp((Math.log10(Math.max(d ?? 30, 10)) - 1) / 2.6, 0, 1);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmtDate = (ts) => new Date(ts * 1000).toISOString().slice(0, 10);
+  const fmtSize = (d) => d == null ? "unknown" : d >= 1000 ? (d / 1000).toFixed(2) + " km" : Math.round(d) + " m";
+
+  const state = { t: minTs + 14 * DAY, playing: false, last: 0 };
+  $("time").min = minTs; $("time").max = maxTs; $("time").step = 3600 * 6;
+  $("range").textContent = fmtDate(minTs) + " → " + fmtDate(maxTs);
+  $("sTotal").textContent = pts.length.toLocaleString();
+  state.t = Math.min(maxTs, minTs + 14 * DAY);
+
+  const globe = Globe()($("globe"))
+    .globeImageUrl(IMG + "earth-night.jpg")
+    .bumpImageUrl(IMG + "earth-topology.png")
+    .backgroundImageUrl(IMG + "night-sky.png")
+    .atmosphereColor("#6aa7ff").atmosphereAltitude(0.18)
+    .pointLat("lat").pointLng("lng").pointAltitude((p) => altitude(p.ld)).pointRadius((p) => radius(p.d))
+    .pointColor((p) => p.color).pointResolution(8)
+    .pointLabel((p) => `<div class="tip"><b>${esc(p.name)}</b><br>
+      <span class="m">${new Date(p.ts * 1000).toISOString().replace("T", " ").slice(0, 16)} UTC</span><br>
+      Miss distance: ${p.ld == null ? "?" : p.ld.toFixed(2)} lunar distances<br>
+      Size: ~${fmtSize(p.d)} · Speed: ${p.v == null ? "?" : p.v.toFixed(1)} km/s<br>
+      ${p.haz ? '<span style="color:#ff5d5d">Potentially hazardous</span>' : "Not hazardous"}<br>
+      <span class="m">Position accuracy: ${p.q} (${p.err == null ? "?" : p.err.toFixed(1)}% off)</span></div>`)
+    .onPointClick((p) => p.url && window.open(p.url, "_blank", "noopener"))
+    .ringsData([]).ringLat("lat").ringLng("lng").ringColor(() => (t) => `rgba(255,93,93,${1 - t})`)
+    .ringMaxRadius(4).ringPropagationSpeed(3).ringRepeatPeriod(1200);
+
+  const controls = globe.controls();
+  controls.autoRotate = true; controls.autoRotateSpeed = 0.35;
+  globe.pointOfView({ lat: 20, lng: 10, altitude: 2.6 });
+  const resize = () => globe.width(innerWidth).height(innerHeight);
+  addEventListener("resize", resize); resize();
+
+  const colorFor = (p, age, span) => {
+    const fade = span === Infinity ? 0.85 : 0.25 + 0.75 * (1 - age / span);
+    return p.haz ? `rgba(255,93,93,${fade})` : `rgba(76,201,240,${fade})`;
+  };
+
+  function render() {
+    const trail = $("trail").value === "all" ? Infinity : +$("trail").value * DAY;
+    const qmax = QRANK[$("quality").value];
+    const hazOnly = $("hazOnly").checked;
+    const minD = $("minSize").value === "0" ? 0 : Math.pow(10, +$("minSize").value);
+    $("sizeVal").textContent = minD ? "≥ " + fmtSize(minD) : "any";
+
+    const lo = trail === Infinity ? -Infinity : state.t - trail;
+    const view = [];
+    for (const p of pts) {
+      if (p.ts > state.t) break;
+      if (p.ts < lo || QRANK[p.q] > qmax || (hazOnly && !p.haz) || (minD && (p.d ?? 0) < minD)) continue;
+      p.color = colorFor(p, state.t - p.ts, trail);
+      view.push(p);
+    }
+    globe.pointsData(view);
+    globe.ringsData(trail === Infinity ? [] : view.filter((p) => p.haz && state.t - p.ts < 3 * DAY));
+
+    $("date").textContent = fmtDate(state.t);
+    $("time").value = state.t;
+    $("sCount").textContent = view.length.toLocaleString();
+    $("sHaz").textContent = view.filter((p) => p.haz).length.toLocaleString();
+    const big = view.reduce((m, p) => (p.d ?? 0) > (m?.d ?? 0) ? p : m, null);
+    $("sBig").textContent = big ? fmtSize(big.d) : "–";
+    const near = view.reduce((m, p) => (p.ld ?? Infinity) < (m?.ld ?? Infinity) ? p : m, null);
+    $("closest").innerHTML = near ? `Closest in view: <b>${esc(near.name)}</b>, ${near.ld.toFixed(2)} lunar distances away` : "Nothing in view for this window.";
+  }
+
+  function tick(now) {
+    if (state.playing) {
+      if (now - state.last > 90) {
+        state.last = now;
+        state.t += (+$("speed").value / 7) * DAY;
+        if (state.t >= maxTs) { state.t = maxTs; setPlaying(false); }
+        render();
+      }
+    }
+    requestAnimationFrame(tick);
+  }
+  function setPlaying(on) {
+    state.playing = on; $("play").textContent = on ? "❚❚" : "▶";
+    controls.autoRotate = on ? false : true;
+  }
+
+  $("toggle").onclick = () => {
+    const open = $("info").classList.toggle("open");
+    $("toggle").setAttribute("aria-expanded", open);
+  };
+  $("play").onclick = () => { if (!state.playing && state.t >= maxTs) state.t = minTs; setPlaying(!state.playing); };
+  $("time").oninput = (e) => { state.t = +e.target.value; render(); };
+  for (const id of ["trail", "quality", "hazOnly", "minSize"]) $(id).oninput = render;
+  controls.addEventListener("start", () => (controls.autoRotate = false));
+
+  render();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

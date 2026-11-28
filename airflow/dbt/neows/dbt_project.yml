@@ -1,0 +1,17 @@
+name: neows
+version: "1.0.0"
+profile: neows
+config-version: 2
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+
+models:
+  neows:
+    staging:
+      +materialized: view
+      +schema: "{{ env_var('STAGING_SCHEMA', 'staging') }}"
+    marts:
+      +materialized: table
+      +schema: "{{ env_var('MARTS_SCHEMA', 'marts') }}"

@@ -1,39 +1,39 @@
-locals {
-  data_lake_bucket = "de_data_lake"
-}
-
 variable "project" {
-  description = "Your GCP Project ID"
-  default = "nasa-neows"
-  type = string
+  description = "Your GCP project ID"
+  type        = string
 }
 
 variable "region" {
-  description = "Region for GCP resources. Choose as per your location: https://cloud.google.com/about/locations"
-  default = "europe-west3"
-  type = string
+  description = "Region/location for the bucket and BigQuery datasets"
+  type        = string
+  default     = "europe-west3"
 }
 
-variable "credentials" {
-  description = "Path to the credential json file"
-  default = "nasa-neows-c12d19292fad.json"
-  type = string
+variable "lake_bucket_prefix" {
+  description = "Bucket name prefix; the project id is appended to keep it globally unique"
+  type        = string
+  default     = "neows_lake"
 }
-
 
 variable "storage_class" {
-  description = "Storage class type for your bucket. Check official docs for more info."
+  type    = string
   default = "STANDARD"
 }
 
-variable "bq_dataset_staging" {
-  description = "BigQuery Dataset that serves as staging layer where data tables are injested into"
-  type = string
-  default = "de_dataset_staging"
+variable "bq_dataset_raw" {
+  description = "Dataset the Python loaders write to (RAW_SCHEMA)"
+  type        = string
+  default     = "raw"
 }
 
-variable "bq_dataset_warehouse" {
-  description = "BigQuery Dataset that serves as final layer where aggregates are injested into"
-  type = string
-  default = "de_dataset_warehouse"
+variable "bq_dataset_staging" {
+  description = "Dataset for dbt staging views (STAGING_SCHEMA)"
+  type        = string
+  default     = "staging"
+}
+
+variable "bq_dataset_marts" {
+  description = "Dataset for dbt marts (MARTS_SCHEMA)"
+  type        = string
+  default     = "marts"
 }
